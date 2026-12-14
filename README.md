@@ -5,21 +5,22 @@
 <h1 align="center">Tele2Drive</h1>
 
 <p align="center">
-  <b>Turn Telegram into an unlimited drive on Windows.</b><br>
-  A drive letter in File Explorer (e.g. <code>T:</code>) with everything stored in a private channel of your own Telegram account.
+  <b>Turn Telegram into an unlimited drive on Linux.</b><br>
+  A folder in your file manager (default <code>~/Tele2Drive</code>) with everything stored in a private channel of your own Telegram account.
 </p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/version-0.11.1%20beta-2AABEE?style=for-the-badge" alt="Version 0.11.1 beta">
-  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-2B2B2B?style=for-the-badge&logo=windows" alt="Windows 10 and 11">
+  <img src="https://img.shields.io/badge/Linux-Debian%20%7C%20Ubuntu-FCC624?style=for-the-badge&logo=linux&logoColor=black" alt="Linux Debian Ubuntu">
   <img src="https://img.shields.io/badge/UI-English-3DFF9A?style=for-the-badge" alt="English UI">
 </p>
 
 > [!IMPORTANT]
-> **This is an unofficial English fork.** Tele2Drive is a modified copy of
-> [Xerife TeleDisco](https://github.com/XerifeTech-code/xerife-teledisco) by **Xerife Tech**,
-> translated to English and rebranded. All credit for the original program goes to Xerife Tech.
-> This fork is not affiliated with Xerife Tech or with Telegram.
+> **This is the Linux fork of Tele2Drive.** Tele2Drive is an unofficial English fork of
+> [Xerife TeleDisco](https://github.com/XerifeTech-code/xerife-teledisco) by **Xerife Tech**
+> (English fork by dimzfrantic); this repository ports it to Linux. All credit for the
+> original program goes to Xerife Tech. Not affiliated with Xerife Tech or with Telegram.
+> For the Windows version, see [dimzfrantic/Tele2Drive](https://github.com/dimzfrantic/Tele2Drive).
 
 > [!WARNING]
 > **Beta: test it with files you can afford to lose.** The program may still have bugs nobody has
@@ -30,8 +31,8 @@
 
 ## What it is
 
-Tele2Drive mounts Telegram as a **disk drive** on Windows. After signing in, a drive letter
-appears in File Explorer, just like a USB stick: you copy, open, rename and delete files normally.
+Tele2Drive mounts Telegram as a **folder** on Linux (rclone + FUSE). After signing in, the
+folder (default `~/Tele2Drive`) behaves like a normal drive: you copy, open, rename and delete files normally.
 Behind the scenes each file becomes a message in a private channel named **Tele2Drive**, created
 automatically in your own account.
 
@@ -41,17 +42,40 @@ space with no file-size limit**.
 
 ## Download
 
-| File | What it is |
-|---|---|
-| [**Tele2Drive-Public-Setup.exe**](../../releases/latest/download/Tele2Drive-Public-Setup.exe) | Installs with a shortcut, starts with Windows and installs WinFsp |
-| [**Tele2Drive-Public-Portable.exe**](../../releases/latest/download/Tele2Drive-Public-Portable.exe) | Runs without installing; keeps data in the `Tele2Drive-dados` folder next to the .exe |
+### Linux (Debian/Ubuntu, amd64, beta)
 
-Both builds ship **without a Telegram app key**: on first run you paste your own `api_id`/`api_hash`
-from [my.telegram.org](https://my.telegram.org) (*API development tools*) — see
-[Telegram app key](#telegram-app-key-api_id--api_hash) below.
+Download the latest `.deb` from the
+[releases page](https://github.com/hamza-vuiyan/Tele2DriveLinux/releases/latest), then:
 
-Requirements: Windows 10 or 11 (64-bit) and a Telegram account. If Windows shows "Windows protected
-your PC", click **More info › Run anyway** (the program has no paid code-signing certificate).
+```bash
+sudo apt install ./tele2drive_*_amd64.deb
+```
+
+`apt` pulls the dependencies (`rclone` and `fuse3` for the FUSE mount, plus the usual
+Electron libraries). Launch **Tele2Drive** from your app menu or run `tele2drive`.
+Uninstall with `sudo apt remove tele2drive` — your files stay in Telegram either way.
+
+The Linux build ships **without a Telegram app key**: on first run you paste your own
+`api_id`/`api_hash` from [my.telegram.org](https://my.telegram.org)
+(*API development tools*) — see [Telegram app key](#telegram-app-key-api_id--api_hash) below.
+After signing in, the drive mounts as a folder (default `~/Tele2Drive`).
+Requirements: Debian/Ubuntu (amd64) and a Telegram account. Same beta warning applies:
+only use it with files you have a copy of somewhere else.
+
+Build it yourself instead:
+
+```bash
+git clone https://github.com/hamza-vuiyan/Tele2DriveLinux.git
+cd Tele2DriveLinux
+npm install
+npm run dist:deb   # produces dist/tele2drive_<version>_amd64.deb
+```
+
+### Windows
+
+The Windows version (drive letter in File Explorer, WinFsp) is maintained at
+[dimzfrantic/Tele2Drive](https://github.com/dimzfrantic/Tele2Drive) — download it from
+that repository's releases.
 
 ## Features
 

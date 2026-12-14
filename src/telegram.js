@@ -12,6 +12,9 @@ const { Previas } = require('./previas');
 const { aplicarCTR, novoCifrador } = require('./cifra');
 const crypto = require('crypto');
 
+// Nome honesto do sistema na lista de dispositivos do Telegram.
+const SYSTEM_VERSION = process.platform === 'linux' ? 'Linux' : process.platform === 'win32' ? 'Windows' : process.platform;
+
 const CHANNEL_TITLE = 'Tele2Drive';
 const CHANNEL_MARK = '#teledisco-v1';
 const INDEX_FILE_NAME = 'teledisco-indice.json';
@@ -51,7 +54,7 @@ class TelegramStorage {
       autoReconnect: true,
       deviceModel: 'Tele2Drive',
       appVersion: '0.11.1',
-      systemVersion: 'Windows',
+      systemVersion: SYSTEM_VERSION,
     });
     this.client.setLogLevel('error');
     this.peer = null; // InputPeerChannel
@@ -710,7 +713,7 @@ async function validarChave(apiId, apiHash) {
   if (!Number.isInteger(id) || id <= 0) throw new Error('api_id must be a number.');
   if (!/^[0-9a-f]{32}$/.test(hash)) throw new Error('api_hash must be 32 hexadecimal characters (0-9, a-f).');
   const c = new TelegramClient(new StringSession(''), id, hash, {
-    connectionRetries: 1, autoReconnect: false, deviceModel: 'Tele2Drive', appVersion: '0.11.1', systemVersion: 'Windows',
+    connectionRetries: 1, autoReconnect: false, deviceModel: 'Tele2Drive', appVersion: '0.11.1', systemVersion: SYSTEM_VERSION,
   });
   c.setLogLevel('error');
   try {

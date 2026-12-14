@@ -8,6 +8,9 @@ const { validarChave } = require('./src/telegram');
 const { spawn } = require('child_process');
 const { winfspInstalled } = require('./src/mount');
 const atualizacao = require('./src/atualizacao');
+const os = require('os');
+const isLinux = process.platform === 'linux';
+const isWindows = process.platform === 'win32';
 
 // The public build ships without an app key, so it keeps its own data folder: it can sit next
 // to the personal build without sharing settings, login or index. This must run BEFORE the
@@ -22,8 +25,20 @@ const portableDir = process.env.PORTABLE_EXECUTABLE_DIR;
 const dataDir = portableDir ? path.join(portableDir, 'Tele2Drive-dados') : path.join(app.getPath('userData'), 'dados');
 fs.mkdirSync(dataDir, { recursive: true });
 const configFile = path.join(dataDir, 'config.json');
-const rclonePath = app.isPackaged ? path.join(process.resourcesPath, 'vendor', 'rclone.exe') : path.join(__dirname, 'vendor', 'rclone.exe');
-const iconPath = path.join(__dirname, 'assets', 'icon.ico');
+// Windows: rclone.exe empacotado. Linux: vendor/rclone se houver, senão o rclone do sistema (PATH).
+function findRclone() {
+  const bundled = app.isPackaged
+    ? path.join(process.resourcesPath, 'vendor', isWindows ? 'rclone.exe' : 'rclone')
+    : path.join(__dirname, 'vendor', isWindows ? 'rclone.exe' : 'rclone');
+  if (isWindows || fs.existsSync(bundled)) return bundled;
+  for (const dir of String(process.env.PATH || '').split(path.delimiter)) {
+    const cand = path.join(dir, 'rclone');
+    try { fs.accessSync(cand, fs.constants.X_OK); return cand; } catch {}
+  }
+  return bundled; // não achou: o erro de montagem explica que falta instalar o rclone
+}
+const rclonePath = findRclone();
+const iconPath = path.join(__dirname, 'assets', isLinux ? 'icon.png' : 'icon.ico');
 const winfspMsi = app.isPackaged ? path.join(process.resourcesPath, 'vendor', 'winfsp.msi') : path.join(__dirname, 'vendor', 'winfsp.msi');
 
 // ---------- Config com segredos cifrados (safeStorage / DPAPI do Windows) ----------
@@ -46,9 +61,9 @@ function registrar(line) {
 
 function chaveLocal() {
   const p = path.join(dataDir, 'chave-local.bin');
-  try { const k = fs.readFileSync(p); if (k.length === 32) return k; } catch {}
+  try { const k = fs.readFileSync(p); if (k.length === 32) { try { fs.chmodSync(p, 0o600); } catch {} return k; } } catch {}
   const k = crypto.randomBytes(32);
-  fs.writeFileSync(p, k);
+  fs.writeFileSync(p, k, { mode: 0o600 });
   return k;
 }
 function cifrarSegredo(v) {
@@ -79,6 +94,17 @@ function loadConfig() {
   const raw = lerArquivoConfig();
   const cfg = { ...raw };
   registrar(`--- Starting v${app.getVersion()} (${app.isPackaged ? 'installed' : 'dev'}) data=${dataDir} encryption=${safeStorage.isEncryptionAvailable()}`);
+  if (isLinux) {
+    // Sem chaveiro (libsecret/kwallet) o safeStorage cai para basic_text, que e so
+    // ofuscacao: avisa uma vez no log; o comportamento de fallback nao muda.
+    let backend = null;
+    try { backend = typeof safeStorage.getSelectedStorageBackend === 'function' ? safeStorage.getSelectedStorageBackend() : null; } catch {}
+    if (!safeStorage.isEncryptionAvailable() || backend === 'basic_text') {
+      const aviso = `WARNING: no system keyring available (safeStorage backend: ${backend || 'unavailable'}). Saved secrets are only weakly protected on this machine; install/enable gnome-keyring or kwallet for real encryption at rest.`;
+      registrar(aviso);
+      console.warn(aviso);
+    }
+  }
   for (const k of SECRET_KEYS) {
     if (raw[k + 'Enc']) {
       try { cfg[k] = decifrarSegredo(raw[k + 'Enc']); registrar(`${k}: read (${cfg[k].length})`); }
@@ -97,9 +123,16 @@ function saveConfig(cfg) {
   }
   const txt = JSON.stringify(out, null, 2);
   const tmp = configFile + '.tmp';
-  fs.writeFileSync(tmp, txt);
+  // config.json guarda segredos cifrados; 0600 limita a leitura ao proprio usuario
+  // (no Windows o chmod e best-effort e pode nao ter efeito).
+  fs.writeFileSync(tmp, txt, { mode: 0o600 });
+  try { fs.chmodSync(tmp, 0o600); } catch {}
   fs.renameSync(tmp, configFile);
-  try { fs.writeFileSync(configFile + '.bak', txt); } catch {}
+  try { fs.chmodSync(configFile, 0o600); } catch {}
+  try {
+    fs.writeFileSync(configFile + '.bak', txt, { mode: 0o600 });
+    fs.chmodSync(configFile + '.bak', 0o600);
+  } catch {}
 }
 
 let win = null;
@@ -139,7 +172,7 @@ function createWindow() {
     if (quitting) return;
     e.preventDefault();
     win.hide();
-    if (!config.trayHintShown && tray) {
+    if (!config.trayHintShown && tray && isWindows) {
       tray.displayBalloon({ title: 'Tele2Drive', content: 'Still running here in the tray. The drive stays mounted.', iconType: 'info' });
       config.trayHintShown = true; saveConfig(config);
     }
@@ -149,10 +182,11 @@ function createWindow() {
 function updateTray(state) {
   if (!tray) return;
   const m = state && state.mounted;
-  tray.setToolTip(m ? `Tele2Drive — drive ${m.letter}: mounted` : 'Tele2Drive');
+  const onde = m ? (m.mountpoint || `${m.letter}:`) : null;
+  tray.setToolTip(m ? `Tele2Drive — mounted at ${onde}` : 'Tele2Drive');
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Open Tele2Drive', click: () => { win.show(); win.focus(); } },
-    m ? { label: `Open drive ${m.letter}:`, click: () => shell.openPath(`${m.letter}:\\`) } : { label: 'Mount drive', enabled: state && state.status === 'conectado', click: () => doMount() },
+    m ? { label: isLinux ? 'Open drive folder' : `Open drive ${m.letter}:`, click: () => shell.openPath(m.mountpoint || `${m.letter}:\\`) } : { label: 'Mount drive', enabled: state && state.status === 'conectado', click: () => doMount() },
     m ? { label: 'Unmount', click: () => engine.unmount() } : { type: 'separator' },
     { type: 'separator' },
     { label: 'Quit', click: () => quitApp() },
@@ -162,6 +196,7 @@ function updateTray(state) {
 // ---------- WinFsp (vem junto no app): sem ele a unidade fica limitada a arquivos de 50 MB ----------
 let instalandoWinfsp = null;
 function instalarWinfsp() {
+  if (isLinux) return Promise.resolve(true); // Linux monta via FUSE: não há WinFsp
   if (winfspInstalled()) return Promise.resolve(true);
   if (!fs.existsSync(winfspMsi)) return Promise.resolve(false);
   if (instalandoWinfsp) return instalandoWinfsp;
@@ -180,21 +215,21 @@ function instalarWinfsp() {
   return instalandoWinfsp;
 }
 
-async function doMount(letter) {
-  if (engine.mounter.letter) return engine.state();
-  // primeira montagem sem WinFsp: instala sozinho (uma vez; depois só pelo botão)
-  if (!winfspInstalled() && !config.winfspPerguntado) {
+async function doMount(alvo) {
+  if (engine.mounter.letter || engine.mounter.mountpoint) return engine.state();
+  // primeira montagem sem WinFsp: instala sozinho (uma vez; depois só pelo botão). Linux: FUSE, sem WinFsp.
+  if (!isLinux && !winfspInstalled() && !config.winfspPerguntado) {
     config.winfspPerguntado = true; saveConfig(config);
     await instalarWinfsp();
   }
-  try { return await engine.mount(letter); }
+  try { return await engine.mount(alvo); }
   catch (e) { engine.log('Error mounting:', e.message); throw e; }
 }
 
 async function quitApp() {
   const busy = engine && engine.server && [...engine.server.active.values()].some((a) => a.type === 'enviando' || a.type === 'recebendo');
   if (busy) {
-    const r = await dialog.showMessageBox(win, { type: 'warning', buttons: ['Wait', 'Quit anyway'], defaultId: 0, cancelId: 0, title: 'Upload in progress', message: 'Files are being sent to Telegram right now. If you quit, those copies are interrupted and Windows will warn that they did not finish: just copy them again later.' });
+    const r = await dialog.showMessageBox(win, { type: 'warning', buttons: ['Wait', 'Quit anyway'], defaultId: 0, cancelId: 0, title: 'Upload in progress', message: `Files are being sent to Telegram right now. If you quit, those copies are interrupted and ${isLinux ? 'your file manager' : 'Windows'} will warn that they did not finish: just copy them again later.` });
     if (r.response === 0) return;
   }
   quitting = true;
@@ -203,7 +238,7 @@ async function quitApp() {
 }
 
 app.whenReady().then(async () => {
-  app.setAppUserModelId('com.dimzfrantic.tele2drive');
+  if (isWindows) app.setAppUserModelId('com.dimzfrantic.tele2drive');
   config = loadConfig();
   engine = new Engine({
     dataDir, rclonePath, config,
@@ -257,16 +292,17 @@ ipcMain.handle('qrIniciar', wrap(() => { engine.startQr().catch((e) => send('err
 ipcMain.handle('qrCancelar', wrap(() => engine.cancelQr()));
 ipcMain.handle('pararReconexao', wrap(() => engine.pararReconexao()));
 ipcMain.handle('limparPrevias', wrap(() => engine.limparPrevias()));
-ipcMain.handle('montar', wrap((letter) => doMount(letter)));
+ipcMain.handle('montar', wrap((alvo) => doMount(alvo))); // Windows: letra; Linux: mountpoint
 ipcMain.handle('desmontar', wrap(() => engine.unmount()));
 ipcMain.handle('instalarWinfsp', wrap(async () => {
+  if (isLinux) return true;
   const ok = await instalarWinfsp();
   if (!ok) throw new Error('WinFsp was not installed. Try again and click "Yes" when Windows asks for permission.');
   // estava no modo limitado: remonta no modo completo
   if (engine.mounter.letter && engine.mounter.mode !== 'rclone') { const L = engine.mounter.letter; await engine.unmount(); await doMount(L); }
   return true;
 }));
-ipcMain.handle('abrirUnidade', wrap(() => { if (engine.mounter.letter) shell.openPath(`${engine.mounter.letter}:\\`); }));
+ipcMain.handle('abrirUnidade', wrap(() => { const p = engine.mounter.mountpoint || (engine.mounter.letter && `${engine.mounter.letter}:\\`); if (p) shell.openPath(p); }));
 ipcMain.handle('letras', wrap(() => engine.refreshLetters()));
 ipcMain.handle('backup', wrap(() => engine.backupNow()));
 ipcMain.handle('conversas', wrap(() => engine.listarConversas()));
@@ -281,11 +317,31 @@ ipcMain.handle('validarChaveApi', wrap((id, hash) => validarChave(id, hash)));
 ipcMain.handle('salvarChaveApi', wrap((id, hash) => engine.setApiKey(id, hash)));
 ipcMain.handle('limparChaveApi', wrap(() => engine.clearApiKey()));
 const LOGIN_ITEM = { path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath, args: ['--oculto'] };
+// Linux: autostart é um .desktop em ~/.config/autostart (Electron login item não funciona lá).
+const autostartFile = () => path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'autostart', 'tele2drive.desktop');
+function getAutoStart() {
+  if (!isLinux) return app.getLoginItemSettings(LOGIN_ITEM).openAtLogin;
+  try { return !/^Hidden=true/m.test(fs.readFileSync(autostartFile(), 'utf8')); } catch { return false; }
+}
+function setAutoStart(on) {
+  if (!isLinux) { app.setLoginItemSettings({ openAtLogin: !!on, ...LOGIN_ITEM }); return; }
+  const file = autostartFile();
+  if (!on) { try { fs.rmSync(file, { force: true }); } catch {} return; }
+  const exe = process.env.APPIMAGE || process.execPath;
+  const args = app.isPackaged ? '--oculto' : `"${app.getAppPath()}" --oculto`;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, [
+    '[Desktop Entry]', 'Type=Application', 'Name=Tele2Drive',
+    'Comment=Telegram as a drive', `Exec="${exe}" ${args}`, `Icon=${app.isPackaged ? 'tele2drive' : iconPath}`,
+    'Terminal=false', 'X-GNOME-Autostart-enabled=true', '',
+  ].join('\n'));
+}
 ipcMain.handle('opcoes', wrap(() => ({
+  platform: process.platform,
   autoMount: config.autoMount !== false,
-  autoStart: app.getLoginItemSettings(LOGIN_ITEM).openAtLogin,
+  autoStart: getAutoStart(),
   cacheSizeGB: config.cacheSizeGB || 10,
-  miniaturas: config.miniaturas !== false,
+  miniaturas: !isLinux && config.miniaturas !== false,
   modoEnvio: config.modoEnvio === 'cache' ? 'cache' : 'direto',
   cachePreviasMB: engine._limitePrevias(),
   pastaCache: engine._pastaCache(),
@@ -296,15 +352,15 @@ ipcMain.handle('salvarOpcoes', wrap(async (o) => {
   if ('autoMount' in o) config.autoMount = !!o.autoMount;
   if ('cacheSizeGB' in o) engine.setCacheSize(o.cacheSizeGB);
   if ('miniaturas' in o) engine.setMiniaturas(o.miniaturas);
-  if ('autoStart' in o) app.setLoginItemSettings({ openAtLogin: !!o.autoStart, ...LOGIN_ITEM });
+  if ('autoStart' in o) setAutoStart(o.autoStart);
   saveConfig(config);
   const remontar = engine.setOpcoesCache({ modoEnvio: o.modoEnvio, cachePreviasMB: o.cachePreviasMB, pastaCache: o.pastaCache });
   if (remontar) {
     const ocupado = engine.server && [...engine.server.active.values()].some((a) => a.type === 'enviando');
     if (ocupado) return { remontar: 'depois' };
-    const L = engine.mounter.letter;
+    const alvo = engine.mounter.mountpoint || engine.mounter.letter;
     await engine.unmount();
-    await doMount(L);
+    await doMount(alvo);
     return { remontar: 'feito' };
   }
   return true;
@@ -313,6 +369,8 @@ ipcMain.handle('escolherPastaCache', wrap(async () => {
   const r = await dialog.showOpenDialog(win, { title: 'Tele2Drive cache folder', properties: ['openDirectory', 'createDirectory'], defaultPath: engine._pastaCache() });
   if (r.canceled || !r.filePaths[0]) return null;
   const p = r.filePaths[0];
+  const mp = engine.mounter.mountpoint;
+  if (mp && (path.resolve(p) === mp || path.resolve(p).startsWith(mp + path.sep))) throw new Error('The cache cannot live inside the Tele2Drive drive itself.');
   if (engine.mounter.letter && p.toUpperCase().startsWith(engine.mounter.letter + ':')) throw new Error('The cache cannot live inside the Tele2Drive drive itself.');
   return path.join(p, 'Tele2Drive-cache');
 }));

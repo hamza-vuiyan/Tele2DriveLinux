@@ -3,6 +3,7 @@
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
+const os = require('os');
 const { IndexStore } = require('./index-store');
 const { TelegramStorage } = require('./telegram');
 const { DriveServer } = require('./webdav');
@@ -30,9 +31,11 @@ class Engine {
    * @param {string} o.dataDir  pasta de dados (índice, cache, temporários)
    * @param {string} o.rclonePath
    * @param {(cfg:object)=>void} o.saveConfig  persiste config (segredos já cifrados pelo main)
-   * @param {object} o.config   config atual {apiId, apiHash, session, channel, letter, cacheSizeGB, lastBackupMsgId}
+   * @param {object} o.config   config atual {apiId, apiHash, session, channel, letter, mountpoint, cacheSizeGB, lastBackupMsgId}
+   * @param {string} [o.platform] injetável para teste; padrão process.platform
    */
-  constructor({ dataDir, rclonePath, config, saveConfig, log, onState }) {
+  constructor({ dataDir, rclonePath, config, saveConfig, log, onState, platform }) {
+    this.platform = platform || process.platform;
     this.dataDir = dataDir;
     this.config = config || {};
     this.saveConfig = saveConfig || (() => {});
@@ -47,7 +50,7 @@ class Engine {
     this.tg = null;
     this.index = new IndexStore(path.join(dataDir, 'indice.json'));
     this.server = null;
-    this.mounter = new Mounter({ rclonePath, cacheDir: path.join(this._pastaCache(), 'cache'), log: this.log });
+    this.mounter = new Mounter({ rclonePath, cacheDir: path.join(this._pastaCache(), 'cache'), log: this.log, platform: this.platform });
     this.mounter.onUnexpectedExit = () => { this.miniaturas.parar(); this.log('The drive was unmounted unexpectedly.'); this._emit(); };
     this.miniaturas = new Miniaturas({ dir: dataDir, index: this.index, letra: () => (this.mounter.mode === 'rclone' ? this.mounter.letter : null), log: this.log, onChange: () => this._emit() });
     this.user = null;
@@ -63,13 +66,28 @@ class Engine {
   _pastaCache() { return this.config.pastaCache || this.dataDir; }
   _limitePrevias() { const mb = this.config.cachePreviasMB; return mb === undefined || mb === null ? 1024 : Math.max(0, Number(mb) || 0); }
 
-  async refreshLetters() { this._letters = await freeLetters(this.mounter.letter); this._emit(); return this._letters; }
+  get _linux() { return this.platform === 'linux'; }
+
+  /** Pasta onde a unidade monta no Linux (config.mountpoint ou ~/Tele2Drive; aceita ~/...). */
+  _mountpoint() {
+    let p = String(this.config.mountpoint || '').trim();
+    if (!p) return path.join(os.homedir(), 'Tele2Drive');
+    if (p === '~') p = os.homedir();
+    else if (p.startsWith('~/')) p = path.join(os.homedir(), p.slice(2));
+    return path.resolve(p);
+  }
+
+  async refreshLetters() {
+    if (this._linux) { this._letters = []; this._emit(); return this._letters; }
+    this._letters = await freeLetters(this.mounter.letter); this._emit(); return this._letters;
+  }
 
   _emit() { clearTimeout(this._emitT); this._emitT = setTimeout(() => this.onState(this.state()), 100); }
 
   state() {
     const s = this.index.stats();
     return {
+      platform: this.platform,
       status: this.status,
       semRede: !!this._semRede,
       user: this.user,
@@ -78,15 +96,19 @@ class Engine {
       phone: this._phone || '',
       qr: this.qr,
       channel: this.config.channel ? { title: this.config.channel.title } : null,
-      mounted: this.mounter.letter ? { letter: this.mounter.letter, mode: this.mounter.mode } : null,
+      mounted: this._linux
+        ? (this.mounter.mountpoint ? { mountpoint: this.mounter.mountpoint, mode: this.mounter.mode } : null)
+        : (this.mounter.letter ? { letter: this.mounter.letter, mode: this.mounter.mode } : null),
       letter: this.config.letter || 'T',
+      mountpoint: this._mountpoint(),
       cacheSizeGB: this.config.cacheSizeGB || 10,
       modoEnvio: this.config.modoEnvio === 'cache' ? 'cache' : 'direto',
       pastaCache: this._pastaCache(),
       cachePreviasMB: this._limitePrevias(),
       cifra: this._cifraInfo(),
       freeLetters: this._letters || [],
-      winfsp: winfspInstalled(),
+      // No Linux não há WinFsp: true aqui só para o aviso do Windows nunca aparecer.
+      winfsp: this._linux ? true : winfspInstalled(),
       rclone: this.mounter.hasRclone(),
       stats: s,
       activity: this._atividadeVisivel(),
@@ -94,7 +116,8 @@ class Engine {
       dataDir: this.dataDir,
       sync: this._syncInfo(),
       previas: this.tg && this.tg.previas ? this.tg.previas.info() : null,
-      miniaturas: { ...this.miniaturas.info(), ligado: this.config.miniaturas !== false },
+      // Miniaturas são do Windows (PowerShell/shell32); no Linux o gerenciador de arquivos cuida disso.
+      miniaturas: { ...this.miniaturas.info(), ligado: !this._linux && this.config.miniaturas !== false, disponivel: !this._linux },
     };
   }
 
@@ -595,9 +618,21 @@ class Engine {
     this.log('Local server ready on port', this.server.port);
   }
 
-  async mount(letter) {
+  /** Windows: mount(letter). Linux: mount(mountpoint?) — pasta vazia, padrão ~/Tele2Drive. */
+  async mount(alvo) {
     if (!this.server) throw new Error('Sign in to Telegram first.');
-    if (this.mounter.letter) return this.state();
+    if (this.mounter.letter || this.mounter.mountpoint) return this.state();
+    if (this._linux) {
+      if (alvo && String(alvo).trim()) { this.config.mountpoint = String(alvo).trim(); this.saveConfig(this.config); }
+      const mountpoint = this._mountpoint();
+      const r = await this.mounter.mount({ mountpoint, port: this.server.port, token: this.token, label: 'Tele2Drive', cacheSizeGB: this.config.cacheSizeGB, comCache: this.config.modoEnvio === 'cache' });
+      this.status = 'montado';
+      this._limparDisco(r.mode === 'rclone' && this.config.modoEnvio === 'cache');
+      this.log(`Drive mounted at ${r.mountpoint} (full mode).`);
+      this._emit();
+      return this.state();
+    }
+    const letter = alvo;
     if (letter) { this.config.letter = letter; this.saveConfig(this.config); }
     else {
       // automático: usa a letra salva (padrão T) ou a primeira livre a partir do fim
@@ -650,6 +685,7 @@ class Engine {
 
   /** Liga/desliga o pré-carregamento de ícones e miniaturas. */
   setMiniaturas(ligado) {
+    if (this._linux) { this.miniaturas.parar(); this._emit(); return; }
     this.config.miniaturas = !!ligado;
     this.saveConfig(this.config);
     if (!ligado) this.miniaturas.parar();
@@ -702,7 +738,7 @@ class Engine {
       }
     }
     this._emit();
-    return remontar && !!this.mounter.letter;
+    return remontar && !!(this.mounter.letter || this.mounter.mountpoint);
   }
 
   _scheduleBackup() {

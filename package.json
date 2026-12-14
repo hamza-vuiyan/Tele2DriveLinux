@@ -1,7 +1,7 @@
 {
   "name": "tele2drive",
   "version": "0.11.1",
-  "description": "Tele2Drive - use Telegram as an unlimited drive on Windows",
+  "description": "Tele2Drive - use Telegram as an unlimited drive",
   "main": "main.js",
   "author": "dimzfrantic",
   "license": "SEE LICENSE IN LICENSE",
@@ -13,7 +13,8 @@
     "dist": "npm run dist:personal && npm run dist:public",
     "clean": "node build/limpar.js",
     "dist:personal": "node build/limpar-dist.js && electron-builder --win nsis portable && node build/limpar-dist.js && node build/limpar.js",
-    "dist:public": "node build/limpar-dist.js && electron-builder --win nsis portable --config build/public.config.js && node build/limpar-dist.js && node build/limpar.js"
+    "dist:public": "node build/limpar-dist.js && electron-builder --win nsis portable --config build/public.config.js && node build/limpar-dist.js && node build/limpar.js",
+    "dist:deb": "electron-builder --linux deb"
   },
   "build": {
     "appId": "com.dimzfrantic.tele2drive",
@@ -61,6 +62,55 @@
     },
     "portable": {
       "artifactName": "Tele2Drive-${version}-portable.${ext}"
+    },
+    "linux": {
+      "target": [
+        "deb"
+      ],
+      "category": "Utility",
+      "icon": "assets/icon.png",
+      "executableName": "tele2drive",
+      "synopsis": "Use Telegram as an unlimited drive",
+      "description": "Tele2Drive mounts your own Telegram account as a folder on Linux (rclone + FUSE). Files are stored as messages in a private channel of your account. Beta: only use with files you have a copy of somewhere else. Based on Xerife TeleDisco by Xerife Tech; English fork by dimzfrantic; Linux port by hamza-vuiyan.",
+      "maintainer": "Md. Amir Hamza <it22046@mbstu.ac.bd>",
+      "desktop": {
+        "entry": {
+          "Name": "Tele2Drive",
+          "Comment": "Telegram as a drive",
+          "Categories": "Utility;Network;FileTransfer;",
+          "Keywords": "telegram;drive;storage;cloud;"
+        }
+      },
+      "files": [
+        "main.js",
+        "preload.js",
+        "src/**",
+        "!src/chave-api.dat",
+        "renderer/**",
+        "assets/**"
+      ]
+    },
+    "deb": {
+      "depends": [
+        "fuse3",
+        "rclone",
+        "libsecret-1-0",
+        "libnss3",
+        "libatk1.0-0",
+        "libatk-bridge2.0-0",
+        "libcups2",
+        "libdrm2",
+        "libxkbcommon0",
+        "libxcomposite1",
+        "libxdamage1",
+        "libxfixes3",
+        "libxrandr2",
+        "libgbm1",
+        "libasound2",
+        "libpango-1.0-0",
+        "libcairo2"
+      ],
+      "artifactName": "tele2drive_${version}_${arch}.${ext}"
     }
   },
   "dependencies": {

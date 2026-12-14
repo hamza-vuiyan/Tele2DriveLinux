@@ -80,29 +80,46 @@ function render(s) {
     renderSync(s.sync);
   }
 
-  // drive panel
+  // drive panel (Windows: drive letter; Linux: mountpoint folder)
+  const linux = s.platform === 'linux';
   const m = s.mounted;
   $('disco').classList.toggle('montado', !!m);
-  $('discoTitulo').textContent = m ? `Tele2Drive (${m.letter}:)` : 'Tele2Drive';
-  $('discoSub').textContent = m ? 'Mounted — open it in File Explorer like a normal drive' : (logado ? 'Ready to mount' : 'Disconnected');
+  $('lblLetra').classList.toggle('oculto', linux);
+  $('lblMountpoint').classList.toggle('oculto', !linux);
+  $('blocoMiniaturas').classList.toggle('oculto', linux);
+  if (linux) {
+    $('lblAutoStart').textContent = 'Start with Linux (minimized to the tray)';
+    $('txtDireto').textContent = 'The file goes straight to Telegram while you copy. Nothing is stored on your disk. The copy moves at the real upload pace, so it can take longer.';
+    $('dicaPrevias').textContent = 'Stores only the beginning of each file (what your file manager uses for thumbnails and file information), so folders open fast. Choose how much space it may use.';
+    $('dicaPastaCache').textContent = 'To avoid filling your system disk, you can put the cache on another disk.';
+    $('caminhoSync').innerHTML = 'Tele2Drive/Telegram/<b>Chat name</b>/Photos · Videos · Music · Documents · Programs · Archives · Other';
+    $('btAbrir').textContent = 'Open folder';
+    const mp = $('mountpoint');
+    mp.disabled = !!m;
+    if (document.activeElement !== mp) mp.value = (m && m.mountpoint) || s.mountpoint || '';
+  }
+  $('discoTitulo').textContent = m ? (linux ? `Tele2Drive (${m.mountpoint})` : `Tele2Drive (${m.letter}:)`) : 'Tele2Drive';
+  $('discoSub').textContent = m ? (linux ? 'Mounted — open the folder in your file manager like a normal drive' : 'Mounted — open it in File Explorer like a normal drive') : (logado ? 'Ready to mount' : 'Disconnected');
   $('discoUso').textContent = `${fmt(s.stats.bytes)} used · unlimited space`;
   $('btMontar').classList.toggle('oculto', !!m);
   $('btAbrir').classList.toggle('oculto', !m);
   $('btDesmontar').classList.toggle('oculto', !m);
-  $('letra').disabled = !!m;
-  const sel = $('letra');
-  const letras = [...new Set([...(m ? [m.letter] : []), ...s.freeLetters])].sort();
-  const atual = m ? m.letter : (sel.value || s.letter);
-  if (sel.dataset.l !== letras.join()) {
-    sel.innerHTML = letras.map((L) => `<option value="${L}">${L}:</option>`).join('');
-    sel.dataset.l = letras.join();
+  if (!linux) {
+    $('letra').disabled = !!m;
+    const sel = $('letra');
+    const letras = [...new Set([...(m ? [m.letter] : []), ...s.freeLetters])].sort();
+    const atual = m ? m.letter : (sel.value || s.letter);
+    if (sel.dataset.l !== letras.join()) {
+      sel.innerHTML = letras.map((L) => `<option value="${L}">${L}:</option>`).join('');
+      sel.dataset.l = letras.join();
+    }
+    sel.value = letras.includes(atual) ? atual : (letras.includes(s.letter) ? s.letter : letras[letras.length - 1] || '');
   }
-  sel.value = letras.includes(atual) ? atual : (letras.includes(s.letter) ? s.letter : letras[letras.length - 1] || '');
   $('nArq').textContent = s.stats.files.toLocaleString('en-US');
   $('nPastas').textContent = s.stats.dirs.toLocaleString('en-US');
   $('nUso').textContent = fmt(s.stats.bytes);
   $('nModo').textContent = m ? (m.mode === 'rclone' ? 'Full' : 'Native') : '—';
-  $('avisoWinfsp').classList.toggle('oculto', s.winfsp);
+  $('avisoWinfsp').classList.toggle('oculto', linux || s.winfsp);
   if (s.channel) $('nomeCanal').textContent = s.channel.title;
   const mi = s.miniaturas;
   $('infoMiniaturas').textContent = !mi || !mi.ligado ? 'Off.' : !s.mounted ? 'Starts when the drive is mounted.'
@@ -181,7 +198,9 @@ for (const [inp, bt] of [['tel', 'btCodigo'], ['cod', 'btEntrar'], ['senha', 'bt
 
 $('btMontar').onclick = async () => {
   toast('Mounting the drive...');
-  if (await chamar($('btMontar'), 'montar', $('letra').value)) toast('Drive mounted! Open File Explorer.');
+  const linux = estado && estado.platform === 'linux';
+  const alvo = linux ? $('mountpoint').value.trim() : $('letra').value;
+  if (await chamar($('btMontar'), 'montar', alvo)) toast(linux ? 'Drive mounted! Open the folder in your file manager.' : 'Drive mounted! Open File Explorer.');
 };
 $('btAbrir').onclick = () => api.abrirUnidade();
 $('btOutraConta').onclick = () => { qrPedido = false; api.pararReconexao(); };

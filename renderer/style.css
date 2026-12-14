@@ -73,6 +73,7 @@ button:disabled { opacity: .5; cursor: wait; }
 .disco-acoes { display: flex; flex-direction: column; gap: 8px; min-width: 180px; }
 .letra { flex-direction: row; align-items: center; justify-content: space-between; }
 .letra select { width: 80px; }
+.letra input { width: 220px; }
 
 .grade { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
 .numero { background: var(--painel); border: 1px solid var(--borda); border-radius: 14px; padding: 14px 16px; }

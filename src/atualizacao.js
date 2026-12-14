@@ -5,7 +5,7 @@
 
 const https = require('https');
 
-const REPO = 'dimzfrantic/Tele2Drive';
+const REPO = 'hamza-vuiyan/Tele2DriveLinux';
 const INTERVALO_MS = 60 * 60 * 1000;        // check at most once an hour
 const TIMEOUT_MS = 8000;
 const URL_PREFIXO = `https://github.com/${REPO}/releases/tag/`;
